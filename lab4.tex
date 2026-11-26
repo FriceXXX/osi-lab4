@@ -1,0 +1,289 @@
+\documentclass[12pt, a4paper]{article}
+
+% === Кодировки и шрифты ===
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage[T2A]{fontenc}
+\usepackage[russian]{babel}
+
+% === Поля страницы ===
+\usepackage{geometry}
+\geometry{
+    top=2cm,
+    bottom=2cm,
+    left=3cm,
+    right=1.5cm
+}
+
+% === Графика и ссылки ===
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{booktabs}
+
+% === Подсветка кода ===
+\usepackage{listings}
+\lstset{
+    language=C++,
+    basicstyle=\ttfamily\small,
+    keywordstyle=\color{blue}\bfseries,
+    commentstyle=\color{gray},
+    stringstyle=\color{red},
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    stepnumber=1,
+    numbersep=5pt,
+    frame=single,
+    breaklines=true,
+    captionpos=b,
+    tabsize=4,
+    showstringspaces=false,
+    inputencoding=utf8,
+    extendedchars=true,
+    literate=
+        {а}{{\cyra}}1 {б}{{\cyrb}}1 {в}{{\cyrv}}1 {г}{{\cyrg}}1
+        {д}{{\cyrd}}1 {е}{{\cyre}}1 {ё}{{\"e}}1 {ж}{{\cyrzh}}1
+        {з}{{\cyrz}}1 {и}{{\cyri}}1 {й}{{\cyrishrt}}1 {к}{{\cyrk}}1
+        {л}{{\cyrl}}1 {м}{{\cyrm}}1 {н}{{\cyrn}}1 {о}{{\cyro}}1
+        {п}{{\cyrp}}1 {р}{{\cyrr}}1 {с}{{\cyrs}}1 {т}{{\cyrt}}1
+        {у}{{\cyru}}1 {ф}{{\cyrf}}1 {х}{{\cyrh}}1 {ц}{{\cyrc}}1
+        {ч}{{\cyrch}}1 {ш}{{\cyrsh}}1 {щ}{{\cyrshch}}1 {ъ}{{\cyrhrdsn}}1
+        {ы}{{\cyrery}}1 {ь}{{\cyrsoft}}1 {э}{{\cyre}}1 {ю}{{\cyryu}}1
+        {я}{{\cyrya}}1
+}
+
+% === Интервалы ===
+\usepackage{setspace}
+\onehalfspacing
+
+\begin{document}
+
+\begin{titlepage}
+    \begin{center}
+        \Large\textbf{МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РОССИЙСКОЙ ФЕДЕРАЦИИ} \\
+        \vspace{0.3cm}
+        \large Федеральное государственное автономное образовательное учреждение высшего образования \\
+        \textbf{«Московский авиационный институт (национальный исследовательский университет)»}
+    \end{center}
+
+    \vspace{3cm}
+
+    \begin{center}
+        \huge\textbf{ОТЧЁТ ПО ЛАБОРАТОРНОЙ РАБОТЕ № 4}
+    \end{center}
+
+    \vspace{1.5cm}
+
+    \begin{center}
+        \large\textbf{Дисциплина:} Операционные системы и архитектура компьютера \\
+        \vspace{0.5cm}
+        \large\textbf{Тема:} Освоение принципов работы с файловыми системами. Обеспечение обмена данными между процессами посредством технологии File Mapping
+    \end{center}
+
+    \vspace{3cm}
+
+    \begin{flushright}
+        \begin{tabular}{ll}
+            \textbf{Выполнил:} & студент группы М8О-203БВ-25 \\
+                               & Воскресенский И.А. \\[1cm]
+            \textbf{Проверил:} & Преподаватель \\
+                               & Миронов Е.С. \\
+        \end{tabular}
+    \end{flushright}
+
+    \vfill
+
+    \begin{center}
+        \large Москва, 2026 г.
+    \end{center}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+\section{Цель работы}
+
+Приобретение практических навыков в работе с файловыми системами POSIX и обеспечении обмена данными между процессами посредством технологии отображения файлов в память (File Mapping). В ходе работы необходимо разработать многопроцессную программу на языке C++, в которой родительский процесс создаёт дочерний, передаёт ему данные через разделяемую память (\texttt{shm\_open} + \texttt{mmap}) и синхронизирует их работу с помощью именованных семафоров POSIX (\texttt{sem\_open}).
+
+\newpage
+
+\section{Краткое описание архитектуры решения}
+
+Решение состоит из двух независимых исполняемых модулей: \texttt{parent} (родительский процесс) и \texttt{child} (дочерний процесс), взаимодействующих через разделяемую память и два семафора.
+
+\textbf{Родительский процесс} выполняет следующие действия:
+\begin{enumerate}
+    \item создаёт объект разделяемой памяти через \texttt{shm\_open} и отображает его в адресное пространство через \texttt{mmap};
+    \item создаёт два именованных семафора: \texttt{sem\_p2c} (начальное значение 0) и \texttt{sem\_c2p} (начальное значение 1);
+    \item порождает дочерний процесс через \texttt{fork} + \texttt{execl}, передавая имя выходного файла аргументом;
+    \item в цикле читает строки из \texttt{stdin}, парсит числа типа \texttt{float}, записывает их в разделяемую память и сигнализирует дочернему процессу через \texttt{sem\_post(sem\_p2c)};
+    \item ожидает завершения дочернего процесса через \texttt{waitpid} и удаляет ресурсы ядра (\texttt{sem\_unlink}, \texttt{shm\_unlink}).
+\end{enumerate}
+
+\textbf{Дочерний процесс}:
+\begin{enumerate}
+    \item открывает существующий объект разделяемой памяти и семафоры по именам;
+    \item открывает файл для записи результатов;
+    \item в цикле ожидает сигнала от родителя через \texttt{sem\_wait(sem\_p2c)}, читает числа из разделяемой памяти, вычисляет их сумму и записывает результат в файл;
+    \item сигнализирует родителю о готовности принять новые данные через \texttt{sem\_post(sem\_c2p)}.
+\end{enumerate}
+
+\subsection{Схема взаимодействия компонентов}
+
+Используется классическая схема \textbf{producer-consumer} с двумя семафорами:
+
+\begin{figure}[H]
+    \centering
+    \fbox{
+        \begin{minipage}{0.85\textwidth}
+            \centering
+            \texttt{Пользователь} $\xrightarrow{\text{stdin}}$ \texttt{Parent (PID P)} \\
+            \vspace{0.3cm}
+            \texttt{Parent} $\xrightarrow{\text{запись}}$ \textbf{Shared Memory} $\xleftarrow{\text{чтение}}$ \texttt{Child (PID C)} \\
+            \vspace{0.3cm}
+            \texttt{Parent} $\xrightarrow{\text{sem\_post(p2c)}}$ \textbf{sem\_p2c} $\xrightarrow{\text{sem\_wait}}$ \texttt{Child} \\
+            \vspace{0.2cm}
+            \texttt{Child} $\xrightarrow{\text{sem\_post(c2p)}}$ \textbf{sem\_c2p} $\xrightarrow{\text{sem\_wait}}$ \texttt{Parent} \\
+            \vspace{0.3cm}
+            \texttt{Child} $\xrightarrow{\text{ofstream}}$ \texttt{result.txt}
+        \end{minipage}
+    }
+    \caption{Архитектура решения: разделяемая память и два семафора}
+    \label{fig:arch}
+\end{figure}
+
+Поток управляющих сообщений:
+\begin{itemize}
+    \item \texttt{sem\_p2c} (начальное значение 0): родитель сигнализирует «данные готовы»;
+    \item \texttt{sem\_c2p} (начальное значение 1): ребёнок сигнализирует «разделяемая память свободна, можно писать».
+\end{itemize}
+
+Такая схема предотвращает состояние гонки: родитель не может начать новую запись, пока ребёнок не закончит обработку предыдущей порции данных.
+
+\newpage
+
+\section{Листинг ключевых фрагментов кода}
+
+Полные исходные файлы доступны в репозитории: \texttt{https://github.com/fricexxx/osi-lab4}
+
+\subsection{Инициализация разделяемой памяти}
+
+Функция \texttt{shm\_open} создаёт именованный объект в файловой системе \texttt{/dev/shm/} (tmpfs). Функция \texttt{ftruncate} задаёт его размер, после чего \texttt{mmap} отображает объект в адресное пространство процесса. Флаги \texttt{O\_TRUNC} и предварительный вызов \texttt{shm\_unlink} защищают от использования старых данных при аварийном завершении предыдущего запуска.
+
+\begin{lstlisting}[caption={Создание и отображение разделяемой памяти}, label={lst:shm}]
+shm_unlink(SHM_NAME);
+sem_unlink(SEM_P2C);
+sem_unlink(SEM_C2P);
+
+int shm_fd = shm_open(SHM_NAME, O_CREAT | O_RDWR | O_TRUNC, 0666);
+if (shm_fd == -1) err_exit("shm_open");
+if (ftruncate(shm_fd, sizeof(SharedData)) == -1) err_exit("ftruncate");
+
+SharedData* shared = static_cast<SharedData*>(
+    mmap(NULL, sizeof(SharedData), PROT_READ | PROT_WRITE,
+         MAP_SHARED, shm_fd, 0)
+);
+if (shared == MAP_FAILED) err_exit("mmap");
+\end{lstlisting}
+
+\subsection{Создание и использование семафоров}
+
+Два именованных семафора реализуют паттерн producer-consumer. Семафор \texttt{sem\_p2c} с начальным значением 0 блокирует дочерний процесс до появления данных. Семафор \texttt{sem\_c2p} с начальным значением 1 разрешает родителю сразу начать запись и блокирует его после первой записи до освобождения памяти ребёнком.
+
+\begin{lstlisting}[caption={Создание семафоров и синхронизация}, label={lst:sem}]
+sem_t* sem_p2c = sem_open(SEM_P2C, O_CREAT, 0666, 0);  // parent -> child
+sem_t* sem_c2p = sem_open(SEM_C2P, O_CREAT, 0666, 1);  // child -> parent
+
+sem_wait(sem_c2p);  // блокируется, пока ребёнок не освободит shm
+shared->count = count;
+shared->done = 0;
+sem_post(sem_p2c);  // будит ребёнка
+
+sem_wait(sem_p2c);  // блокируется до появления данных
+if (shared->done) break;
+float sum = 0.0f;
+for (int i = 0; i < shared->count; ++i)
+    sum += shared->numbers[i];
+sem_post(sem_c2p);  // будит родителя
+\end{lstlisting}
+
+\subsection{Создание дочернего процесса}
+
+После создания разделяемой памяти и семафоров родитель вызывает \texttt{fork()}. В дочернем процессе \texttt{execl} заменяет образ процесса на программу \texttt{child}, передавая имя выходного файла аргументом. Дочерний процесс открывает те же объекты разделяемой памяти и семафоры по именам.
+
+\begin{lstlisting}[caption={Создание дочернего процесса}, label={lst:fork}]
+pid_t pid = fork();
+if (pid == -1) err_exit("fork");
+
+if (pid == 0) {
+    execl("./child", "child", filename.c_str(), (char*)NULL);
+    err_exit("execl");
+}
+
+PidType child_pid = pid;
+\end{lstlisting}
+
+\newpage
+
+\section{Результаты работы}
+
+\subsection{Консольный вывод}
+
+Ниже приведён фактический вывод программы при тестировании. Различные PID родителя (616) и дочернего процесса (617) подтверждают, что это два независимых процесса, взаимодействующих через разделяемую память.
+
+\begin{verbatim}
+$ cd build && ./parent result.txt
+[Parent PID=616] Starting...
+[Parent PID=616] Shared memory and semaphores created.
+[Parent PID=616] Output file: result.txt
+[Parent PID=616] Child created, PID=617
+[Parent PID=616] Enter numbers (space separated) or 'quit' to exit:
+1.5 2.0 3.0
+[Parent PID=616] Sent 3 numbers to child.
+[Child PID=617] Starting, output file: result.txt
+[Child PID=617] Waiting for data from parent...
+[Child PID=617] Processed 3 numbers, sum = 6.5
+10.1 20.2
+[Parent PID=616] Sent 2 numbers to child.
+[Child PID=617] Processed 2 numbers, sum = 30.3
+quit
+[Child PID=617] Received done signal.
+[Child PID=617] Finished and exited.
+[Parent PID=616] Child exited with status 0
+[Parent PID=616] Total time: 5 ms
+[Parent PID=616] Done.
+\end{verbatim}
+
+
+\subsection{Содержимое выходного файла}
+
+\begin{verbatim}
+$ cat result.txt
+Sum of 3 numbers: 6.5
+Sum of 2 numbers: 30.3
+\end{verbatim}
+
+\subsection{Демонстрация процессов в ОС}
+
+Для подтверждения многопроцессности использована команда \texttt{ps -eLf}:
+
+\begin{verbatim}
+$ ps -eLf | grep -E "parent|child"
+frice   616   500   616  0  1 10:30 pts/0  00:00:00 ./parent result.txt
+frice   617   616   617  0  1 10:30 pts/0  00:00:00 ./child result.txt
+\end{verbatim}
+
+Вывод показывает два процесса с разными PID (616 и 617), где 617 является дочерним по отношению к 616 (PPID=616).
+
+\newpage
+
+\section{Выводы}
+
+В ходе выполнения лабораторной работы была реализована многопроцессная программа на языке C++, демонстрирующая механизмы межпроцессного взаимодействия через разделяемую память (File Mapping) и синхронизации через именованные POSIX-семафоры. Родительский процесс создаёт объект разделяемой памяти через \texttt{shm\_open} + \texttt{mmap} и два семафора, после чего порождает дочерний процесс через \texttt{fork} + \texttt{execl}. Дочерний процесс открывает те же объекты по именам и взаимодействует с родителем по схеме producer-consumer.
+
+Корректность работы подтверждена совпадением вычисленных сумм с ожидаемыми значениями, различными PID процессов и нормальным кодом завершения. Реализована обработка ошибок всех системных вызовов, корректная очистка ресурсов ядра (\texttt{sem\_unlink}, \texttt{shm\_unlink}, \texttt{munmap}) и ожидание завершения дочернего процесса через \texttt{waitpid}, что исключает появление зомби-процессов и утечек ресурсов ОС.
+
+Освоены практические навыки системного программирования: работа с POSIX API для разделяемой памяти и семафоров, межпроцессное взаимодействие через именованные объекты ядра, управление жизненным циклом процессов.
+
+\end{document}
